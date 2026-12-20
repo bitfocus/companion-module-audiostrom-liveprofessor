@@ -1,3 +1,4 @@
+const { ROTARY_COUNT, rotaryCount } = require('./rotaries')
 const { InstanceBase, InstanceStatus, Regex, runEntrypoint } = require('@companion-module/base')
 
 //var presets = require('./presets')
@@ -21,8 +22,8 @@ class LiveProfessorInstance extends InstanceBase {
 			tempoflash: false,
 			ping: false,
 			currentGlobalSnapshot: { id: 0, name: '' },
-			rotaryValues: new Array(99).fill(0.0),
-			rotaryPush: new Array(99).fill(false),
+			rotaryValues: new Array(ROTARY_COUNT).fill(0.0),
+			rotaryPush: new Array(ROTARY_COUNT).fill(false),
 			quickAssignMode: false,
 		}
 		//Set default ports
@@ -49,7 +50,33 @@ class LiveProfessorInstance extends InstanceBase {
 
 	//Called when the configuration changes
 	async configUpdated(config) {
+		const previous = rotaryCount(this.config)
+		const count = rotaryCount(config)
+		const reconnect = ['host', 'port', 'feedbackPort'].some((k) => config[k] !== this.config[k])
+		// Release held buttons on the original host before their actions become unavailable.
+		const keep = reconnect ? 0 : count
+		for (let i = keep; i < previous; i++) {
+			if (this.liveprofessorState.rotaryPush[i]) {
+				this.sendOscMessage(`/Companion/RotaryButton${i + 1}/Press`, [{ type: 'f', value: 0 }])
+				this.liveprofessorState.rotaryPush[i] = false
+			}
+		}
 		this.config = config
+		if (previous !== count) {
+			this.init_actions()
+			this.init_presets()
+			this.setVariableDefinitions(getVariables(count))
+			const added = {}
+			for (let i = previous + 1; i <= count; i++) {
+				added[`Rotary${i}Name`] = `Rotary${i}`
+				added[`Rotary${i}Value`] = '0.0'
+			}
+			if (count > previous) {
+				this.setVariableValues(added)
+				if (!reconnect) this.sendOscMessage('/refresh')
+			}
+			if (!reconnect) return
+		}
 		await this.destroy()
 		this.init_osc()
 	}
@@ -63,6 +90,16 @@ class LiveProfessorInstance extends InstanceBase {
 				width: 12,
 				label: 'Information',
 				value: 'You need to also add the Companion Controller to LiveProfessor in the Hardware Controllers window',
+			},
+			{
+				type: 'number',
+				id: 'rotaryCount',
+				label: 'Rotary endpoints (4–128)',
+				width: 6,
+				min: 4,
+				max: ROTARY_COUNT,
+				default: ROTARY_COUNT,
+				step: 1,
 			},
 			{
 				type: 'textinput',
@@ -115,9 +152,9 @@ class LiveProfessorInstance extends InstanceBase {
 	//Seems to store some states
 
 	init_variables() {
-		this.setVariableDefinitions(getVariables())
+		this.setVariableDefinitions(getVariables(rotaryCount(this.config)))
 
-		this.setVariableValues({
+		const defaults = {
 			GenericButton1Name: 'Button 1',
 			GenericButton2Name: 'Button 2',
 			GenericButton3Name: 'Button 3',
@@ -131,15 +168,12 @@ class LiveProfessorInstance extends InstanceBase {
 			ActiveCueName: '',
 			ActiveGlobalSnapshot: '',
 			TouchNTurnName: '',
-			Rotary1Name: 'Rotary1',
-			Rotary1Value: '0.0',
-			Rotary2Name: 'Rotary2',
-			Rotary2Value: '0.0',
-			Rotary3Name: 'Rotary3',
-			Rotary3Value: '0.0',
-			Rotary4Name: 'Rotary4',
-			Rotary4Value: '0.0',
-		})
+		}
+		for (let n = 1; n <= rotaryCount(this.config); n++) {
+			defaults[`Rotary${n}Name`] = `Rotary${n}`
+			defaults[`Rotary${n}Value`] = '0.0'
+		}
+		this.setVariableValues(defaults)
 		let i
 		for (i = 1; i < 100; i++) {
 			this.setVariableValues({ [`GSname${i}`]: `Snap ${i}` })
@@ -151,7 +185,7 @@ class LiveProfessorInstance extends InstanceBase {
 	}
 
 	init_presets() {
-		this.setPresetDefinitions(getPresets())
+		this.setPresetDefinitions(getPresets(rotaryCount(this.config)))
 	}
 
 	init_osc() {
@@ -212,6 +246,10 @@ class LiveProfessorInstance extends InstanceBase {
 	processMessage(message) {
 		let address = message.address
 		let args = message.args
+		if (/\/Companion\/Controller(Names|Values)$/.test(address)) {
+			const rotary = /^Rotary(\d+)$/.exec(args?.[0]?.value)
+			if (rotary && (+rotary[1] < 1 || +rotary[1] > rotaryCount(this.config))) return
+		}
 		this.log('info', `OSC input ${address}`)
 
 		if (address.match('CueLists/NextCue')) {
