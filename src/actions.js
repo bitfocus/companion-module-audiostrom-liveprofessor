@@ -85,6 +85,8 @@ exports.getActions = function (self) {
 		callback: async (event) => {
 			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
 			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
+			// Never derive an absolute position from a guessed starting value.
+			if (!Number.isFinite(self.liveprofessorState.rotaryValues[id - 1])) return
 			const path = '/Companion/Rotary' + id
 
 			let incValue = 0.03
@@ -117,6 +119,8 @@ exports.getActions = function (self) {
 		callback: async (event) => {
 			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
 			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
+			// Never derive an absolute position from a guessed starting value.
+			if (!Number.isFinite(self.liveprofessorState.rotaryValues[id - 1])) return
 			const path = '/Companion/Rotary' + id
 
 			//Increase precision when rotary is pushed in

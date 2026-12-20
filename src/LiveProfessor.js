@@ -3,6 +3,7 @@ const { InstanceBase, InstanceStatus, Regex, runEntrypoint } = require('@compani
 
 //var presets = require('./presets')
 const osc = require('osc')
+const { isIPv4 } = require('node:net')
 const UpgradeScripts = require('./upgrades')
 const { getActions } = require('./actions')
 const { getFeedbacks } = require('./feedbacks')
@@ -22,7 +23,7 @@ class LiveProfessorInstance extends InstanceBase {
 			tempoflash: false,
 			ping: false,
 			currentGlobalSnapshot: { id: 0, name: '' },
-			rotaryValues: new Array(ROTARY_COUNT).fill(0.0),
+			rotaryValues: new Array(ROTARY_COUNT).fill(null),
 			rotaryPush: new Array(ROTARY_COUNT).fill(false),
 			quickAssignMode: false,
 		}
@@ -52,31 +53,32 @@ class LiveProfessorInstance extends InstanceBase {
 	async configUpdated(config) {
 		const previous = rotaryCount(this.config)
 		const count = rotaryCount(config)
-		const reconnect = ['host', 'port', 'feedbackPort'].some((k) => config[k] !== this.config[k])
+		const reconnect = ['host', 'port', 'feedbackPort'].some((k) => String(config[k]) !== String(this.config[k]))
 		// Release held buttons on the original host before their actions become unavailable.
-		const keep = reconnect ? 0 : count
+		const keep = reconnect ? 0 : Math.min(previous, count)
 		for (let i = keep; i < previous; i++) {
 			if (this.liveprofessorState.rotaryPush[i]) {
 				this.sendOscMessage(`/Companion/RotaryButton${i + 1}/Press`, [{ type: 'f', value: 0 }])
 				this.liveprofessorState.rotaryPush[i] = false
 			}
 		}
+		this.liveprofessorState.rotaryValues.fill(null, keep)
 		this.config = config
 		if (previous !== count) {
 			this.init_actions()
 			this.init_presets()
 			this.setVariableDefinitions(getVariables(count))
-			const added = {}
-			for (let i = previous + 1; i <= count; i++) {
-				added[`Rotary${i}Name`] = `Rotary${i}`
-				added[`Rotary${i}Value`] = '0.0'
-			}
-			if (count > previous) {
-				this.setVariableValues(added)
-				if (!reconnect) this.sendOscMessage('/refresh')
-			}
-			if (!reconnect) return
 		}
+		if (count > keep) {
+			const added = {}
+			for (let i = keep + 1; i <= count; i++) {
+				added[`Rotary${i}Name`] = `Rotary${i}`
+				added[`Rotary${i}Value`] = '—'
+			}
+			this.setVariableValues(added)
+			if (!reconnect) this.sendOscMessage('/refresh')
+		}
+		if (!reconnect) return
 		await this.destroy()
 		this.init_osc()
 	}
@@ -98,7 +100,7 @@ class LiveProfessorInstance extends InstanceBase {
 				width: 6,
 				min: 4,
 				max: ROTARY_COUNT,
-				default: ROTARY_COUNT,
+				default: 4,
 				step: 1,
 			},
 			{
@@ -171,7 +173,7 @@ class LiveProfessorInstance extends InstanceBase {
 		}
 		for (let n = 1; n <= rotaryCount(this.config); n++) {
 			defaults[`Rotary${n}Name`] = `Rotary${n}`
-			defaults[`Rotary${n}Value`] = '0.0'
+			defaults[`Rotary${n}Value`] = '—'
 		}
 		this.setVariableValues(defaults)
 		let i
@@ -208,7 +210,9 @@ class LiveProfessorInstance extends InstanceBase {
 		this.connecting = true
 		this.log('info', 'opening')
 
+		const port = this.oscUdp
 		this.oscUdp.on('error', (err) => {
+			if (this.oscUdp !== port) return
 			this.log('error', `Error: ${err.message}`)
 			this.connecting = false
 			this.updateStatus(InstanceStatus.UnknownError, "Can't connect to LiveProfessor")
@@ -218,12 +222,14 @@ class LiveProfessorInstance extends InstanceBase {
 		})
 
 		this.oscUdp.on('close', () => {
+			if (this.oscUdp !== port) return
 			this.log('debug', 'Connection to LiveProfessor Closed')
 			this.connecting = false
 			this.updateStatus(InstanceStatus.ConnectionFailure, 'closed')
 		})
 
 		this.oscUdp.on('ready', () => {
+			if (this.oscUdp !== port) return
 			this.connecting = false
 			this.log('info', `Connected to LiveProfessor: ${this.config.host}`)
 			this.sendOscMessage('/init')
@@ -232,7 +238,12 @@ class LiveProfessorInstance extends InstanceBase {
 			this.updateStatus(InstanceStatus.Ok)
 		})
 
-		this.oscUdp.on('message', (message) => {
+		this.oscUdp.on('message', (message, timeTag, packetInfo) => {
+			if (this.oscUdp !== port) return
+			// A replacement socket can still receive delayed packets from the previous host.
+			if (/^\/(?:LiveProfessor\/)?Companion\/(?:Rotary\d+|ControllerNames|ControllerValues)$/.test(message.address)) {
+				if (!isIPv4(this.config.host) || packetInfo?.address !== this.config.host) return
+			}
 			this.processMessage(message)
 		})
 
@@ -246,10 +257,7 @@ class LiveProfessorInstance extends InstanceBase {
 	processMessage(message) {
 		let address = message.address
 		let args = message.args
-		if (/\/Companion\/Controller(Names|Values)$/.test(address)) {
-			const rotary = /^Rotary(\d+)$/.exec(args?.[0]?.value)
-			if (rotary && (+rotary[1] < 1 || +rotary[1] > rotaryCount(this.config))) return
-		}
+		if (typeof address !== 'string') return
 		this.log('info', `OSC input ${address}`)
 
 		if (address.match('CueLists/NextCue')) {
@@ -311,26 +319,25 @@ class LiveProfessorInstance extends InstanceBase {
 			let nr = parseInt(address.substring(32))
 			this.liveprofessorState.buttons[nr] = args[0].value
 			this.checkFeedbacks('GenericButton')
-		} else if (address.match('/Companion/Rotary')) {
-			//Get button nr:
-			let nr = parseInt(address.substring(17))
-			this.liveprofessorState.rotaryValues[nr - 1] = args[0].value
-
+		} else if (address.includes('/Companion/Rotary')) {
+			const match = /^\/(?:LiveProfessor\/)?Companion\/Rotary([1-9]\d*)$/.exec(address)
+			const value = args?.[0]?.value
+			if (!match || Number(match[1]) > rotaryCount(this.config) || !Number.isFinite(value) || value < 0 || value > 1)
+				return
+			this.liveprofessorState.rotaryValues[Number(match[1]) - 1] = value
 			this.checkFeedbacks('Rotary')
 		} else if (address.match('/Command/General/TouchAndTurnChange')) {
 			//Get button nr:
 			let parameterName = args[0].value
 			this.setVariableValues({ TouchNTurnName: parameterName })
-		} else if (address.match('/Companion/ControllerNames')) {
-			let variableName = `${args[0].value}Name`
-			let parameterName = args[1].value
-
-			this.setVariableValues({ [variableName]: parameterName })
-		} else if (address.match('/Companion/ControllerValues')) {
-			let variableName = `${args[0].value}Value`
-			let value = args[1].value
-
-			this.setVariableValues({ [variableName]: value })
+		} else if (/^\/(?:LiveProfessor\/)?Companion\/Controller(Names|Values)$/.test(address)) {
+			const id = args?.[0]?.value
+			const value = args?.[1]?.value
+			if (typeof id !== 'string' || !id.trim() || value == null || (typeof value === 'string' && !value.trim())) return
+			if (id.startsWith('Rotary') && (!/^Rotary[1-9]\d*$/.test(id) || Number(id.slice(6)) > rotaryCount(this.config)))
+				return
+			const suffix = address.endsWith('Names') ? 'Name' : 'Value'
+			this.setVariableValues({ [id + suffix]: value })
 		} else if (address.match('/Controller/QuickAssign')) {
 			this.liveprofessorState.quickAssignMode = args[0].value
 			this.checkFeedbacks('QuickAssignMode')
