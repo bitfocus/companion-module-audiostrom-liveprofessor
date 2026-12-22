@@ -1,8 +1,9 @@
 {
 	"name": "audiostrom-liveprofessor",
-	"version": "2.1.3",
+	"version": "2.1.3-WD.5",
 	"main": "src/LiveProfessor.js",
 	"scripts": {
+		"test": "node --test",
 		"format": "prettier -w .",
 		"package": "companion-module-build"
 	},

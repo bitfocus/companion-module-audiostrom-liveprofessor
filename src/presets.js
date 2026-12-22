@@ -1,5 +1,6 @@
+const { ROTARY_COUNT } = require('./rotaries')
 const { combineRgb } = require('@companion-module/base')
-exports.getPresets = function () {
+exports.getPresets = function (count = ROTARY_COUNT) {
 	let presets = []
 
 	let i
@@ -370,8 +371,8 @@ exports.getPresets = function () {
 		],
 	})
 
-	//Presets for 4 rotatries
-	for (i = 1; i < 5; i++) {
+	//Rotary presets
+	for (i = 1; i <= count; i++) {
 		presets.push({
 			type: 'button',
 			category: 'Rotaries',

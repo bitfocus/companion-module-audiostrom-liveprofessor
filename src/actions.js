@@ -1,3 +1,4 @@
+const { rotaryCount } = require('./rotaries')
 exports.getActions = function (self) {
 	const GenericCommands = [
 		{ label: 'General - MIDI Panic', id: '/Command/General/MIDIPanic' },
@@ -78,11 +79,14 @@ exports.getActions = function (self) {
 				width: 64,
 				default: 1,
 				min: 1,
-				max: 99,
+				max: rotaryCount(self.config),
 			},
 		],
 		callback: async (event) => {
-			const id = Number(await self.parseVariablesInString(event.options.rotaryId))
+			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
+			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
+			// Never derive an absolute position from a guessed starting value.
+			if (!Number.isFinite(self.liveprofessorState.rotaryValues[id - 1])) return
 			const path = '/Companion/Rotary' + id
 
 			let incValue = 0.03
@@ -109,11 +113,14 @@ exports.getActions = function (self) {
 				width: 64,
 				default: 1,
 				min: 1,
-				max: 99,
+				max: rotaryCount(self.config),
 			},
 		],
 		callback: async (event) => {
-			const id = Number(await self.parseVariablesInString(event.options.rotaryId))
+			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
+			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
+			// Never derive an absolute position from a guessed starting value.
+			if (!Number.isFinite(self.liveprofessorState.rotaryValues[id - 1])) return
 			const path = '/Companion/Rotary' + id
 
 			//Increase precision when rotary is pushed in
@@ -142,11 +149,12 @@ exports.getActions = function (self) {
 				width: 64,
 				default: 1,
 				min: 1,
-				max: 99,
+				max: rotaryCount(self.config),
 			},
 		],
 		callback: async (event) => {
-			const id = Number(await self.parseVariablesInString(event.options.rotaryId))
+			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
+			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
 			const path = '/Companion/RotaryButton' + id + '/Press'
 
 			//This will increase precision of the rotaries when held down.
@@ -171,11 +179,12 @@ exports.getActions = function (self) {
 				width: 64,
 				default: 1,
 				min: 1,
-				max: 99,
+				max: rotaryCount(self.config),
 			},
 		],
 		callback: async (event) => {
-			const id = Number(await self.parseVariablesInString(event.options.rotaryId))
+			const id = Number(await self.parseVariablesInString(String(event.options.rotaryId)))
+			if (!Number.isInteger(id) || id < 1 || id > rotaryCount(self.config)) return
 			const path = '/Companion/RotaryButton' + id + '/Press'
 
 			//This will increase precision of the rotaries when held down.
